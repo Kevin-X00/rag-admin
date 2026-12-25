@@ -25,17 +25,31 @@ class RAGChain:
         top_k: int = 5,
         embedding_model: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Retrieve relevant chunks for a query."""
+        """Retrieve relevant chunks for a query.
+
+        Stage 1: vector recall (top_k * rerank_candidates when reranking is on).
+        Stage 2: cross-encoder rerank -> top_k.
+        """
         emb_fn = None
         if embedding_model:
             emb_fn = get_embedding_function(embedding_model)
 
+        fetch_k = top_k
+        if settings.rerank_enabled:
+            fetch_k = max(top_k, top_k * max(1, settings.rerank_candidates))
+
         results = self.vector_db.search(
             kb_id=kb_id,
             query=query,
-            top_k=top_k,
+            top_k=fetch_k,
             embedding_function=emb_fn,
         )
+
+        if settings.rerank_enabled and results:
+            from .reranker import rerank
+
+            results = rerank(query, results, top_k)
+
         return results
 
     def _format_context(self, chunks: List[Dict[str, Any]]) -> str:
@@ -178,7 +192,15 @@ class RAGChain:
         chunks = self.retrieve(kb_id, query, top_k, embedding_model)
 
         sources_json = json.dumps(
-            [{"id": c["id"], "content": c["content"], "score": c["score"]} for c in chunks],
+            [
+                {
+                    "id": c["id"],
+                    "content": c["content"],
+                    "score": c["score"],
+                    "rerank_score": c.get("rerank_score"),
+                }
+                for c in chunks
+            ],
             ensure_ascii=False,
         )
         yield f"__SOURCES__:{sources_json}\n"

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     openai_api_base: Optional[str] = None
     openai_embedding_model: str = "text-embedding-3-small"
 
+    # Reranker (cross-encoder, optional second stage after vector recall)
+    rerank_enabled: bool = True
+    rerank_model: str = "BAAI/bge-reranker-base"
+    rerank_candidates: int = 4  # recall top_k * rerank_candidates, then rerank to top_k
+
     # LLM for QA
     llm_provider: str = "openai"  # "openai" or "local"
     llm_model: str = "deepseek-chat"

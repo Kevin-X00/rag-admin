@@ -36,6 +36,7 @@
 - **检索测试** — 输入问题测试向量召回效果，查看命中的分块与相似度分数。
 - **问答测试** — 执行完整 RAG 链路（检索 → 拼接上下文 → LLM 生成），界面展示答案及引用的参考资料。
 - **统计分析** — 系统总览面板：知识库数、文档总数、已索引数、向量块总数；单库统计。
+- **Reranker 精排** — 向量召回 top_k×4 候选后，用 CrossEncoder（默认 `BAAI/bge-reranker-base`）对「问题-分块」打分重排，再取 top_k；模型不可用时自动回退向量顺序。
 - **向量库/模型可替换** — Embedding 支持本地 `sentence-transformers` 或 OpenAI 兼容接口；LLM 支持 OpenAI / DeepSeek 等 OpenAI 兼容服务；向量库为 ChromaDB 本地持久化。
 - **一键部署** — Docker Compose 同时构建前端静态资源与后端服务；也可本地前后端分离开发。
 
@@ -63,6 +64,7 @@ flowchart LR
         FS[("uploads/\n原始文件")]
     end
 
+    RR["Reranker\nCrossEncoder · bge-reranker-base"]
     LLM["OpenAI 兼容 LLM\nDeepSeek / OpenAI"]
     EMBM["本地模型\nsentence-transformers"]
     EMP["Embedding API"]
@@ -75,6 +77,7 @@ flowchart LR
     API --> ST --> SQLite
     API --> SQLite
     RAG --> Chroma
+    RAG -.-> RR
     RAG --> LLM
     API --> RAG
 ```
@@ -83,7 +86,7 @@ flowchart LR
 
 1. **上传文档** → 原文件保存到 `uploads/`，元数据写入 SQLite，状态为「待处理」。
 2. **异步/手动处理** → 解析文本 → 按 Chunk 大小与重叠切分 → Embedding → 写入 ChromaDB，状态变为「已索引」。
-3. **检索** → 用户问题向量化，在 ChromaDB 中按相似度召回 Top-K 分块。
+3. **检索 + 精排** → 用户问题向量化，在 ChromaDB 中按相似度召回 Top-K×4 候选；再用 CrossEncoder Reranker（默认 `BAAI/bge-reranker-base`）对「问题-分块」逐对打分，精排后取 Top-K。Reranker 不可用时自动回退到向量顺序。
 4. **问答** → 将召回的分块作为上下文与问题一起提交给 LLM，返回答案并展示引用来源。
 5. **统计** → SQLite 元数据 + ChromaDB 向量计数，汇总到总览与单库面板。
 
@@ -95,7 +98,8 @@ flowchart LR
 | --- | --- |
 | 后端框架 | Python · FastAPI · SQLAlchemy |
 | 向量数据库 | ChromaDB（本地持久化） |
-| Embedding | sentence-transformers（本地）或 OpenAI 兼容 API |
+| Embedding | sentence-transformers（本地，默认 `BAAI/bge-small-zh-v1.5`，384 维）或 OpenAI 兼容 API |
+| Reranker | sentence-transformers CrossEncoder（本地，默认 `BAAI/bge-reranker-base`），可选开关 |
 | LLM | OpenAI 兼容 API（DeepSeek / OpenAI 等） |
 | 前端 | Vue 3 · Vue Router · Element Plus · Axios · Vite |
 | 元数据存储 | SQLite |
@@ -198,6 +202,9 @@ port: 8000
 | `EMBEDDING_MODEL` | 本地 Embedding 模型 | `BAAI/bge-small-zh-v1.5` |
 | `OPENAI_API_KEY` / `OPENAI_API_BASE` | OpenAI 兼容 Embedding 凭证 | `sk-...` / `https://api.openai.com/v1` |
 | `OPENAI_EMBEDDING_MODEL` | OpenAI Embedding 模型 | `text-embedding-3-small` |
+| `RERANK_ENABLED` | 是否开启 Reranker 精排 | `true` |
+| `RERANK_MODEL` | 本地 CrossEncoder 模型 | `BAAI/bge-reranker-base` |
+| `RERANK_CANDIDATES` | 召回倍数（召回 top_k×N 再精排） | `4` |
 | `LLM_API_KEY` / `LLM_API_BASE` / `LLM_MODEL` | 问答 LLM 配置 | `sk-...` / `https://api.deepseek.com` / `deepseek-chat` |
 | `HOST` / `PORT` | 后端监听地址 | `0.0.0.0` / `8000` |
 
@@ -284,7 +291,8 @@ rag-admin/
 
 ## 后续计划
 
-- [ ] 知识库检索支持 BM25 + 向量混合召回与 Reranker
+- [x] 向量召回 + CrossEncoder Reranker 精排（`backend/reranker.py`，不可用时自动回退）
+- [ ] 知识库检索支持 BM25 + 向量混合召回
 - [ ] 文档增量更新（按文件 hash 跳过未变更内容）
 - [ ] 多轮对话会话与历史记录持久化
 - [ ] 用户认证与知识库级权限控制（RBAC）
